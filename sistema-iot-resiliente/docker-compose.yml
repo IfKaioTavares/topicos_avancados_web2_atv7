@@ -1,0 +1,140 @@
+services:
+  broker-mqtt:
+    image: eclipse-mosquitto:2.0
+    ports:
+      - "8883:8883"
+      - "9001:9001"
+    volumes:
+      - ./brokers/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - ./brokers/mosquitto/certs:/mosquitto/config/certs
+      - ./brokers/mosquitto/acl:/mosquitto/config/acl
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto -h >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  broker-amqp:
+    image: rabbitmq:3.9-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - ./brokers/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf
+      - ./brokers/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json
+      - ./brokers/mosquitto/certs:/etc/rabbitmq/certs
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  sensors:
+    build:
+      context: ./services/sensors
+    depends_on:
+      - broker-mqtt
+      - actuator
+    environment:
+      - SERVICE_NAME=sensors
+      - DEVICE_ID=sensor-001
+      - LINE_ID=line-01
+      - SENSOR_TYPES=temperature,vibration,presence
+      - PERIOD_MS=2000
+      - CRITICAL_INJECT_EVERY=5
+      - CRITICAL_INJECT_TYPES=temperature,vibration
+      - MQTT_HOST=broker-mqtt
+      - MQTT_PORT=8883
+      - MQTT_TOPIC_BASE=factory/lines
+      - MQTT_CERTS_DIR=/mosquitto/certs
+      - COAPS_HOST=actuator
+      - COAPS_PORT=5684
+      - DTLS_PSK_IDENTITY=sensor-psk-id
+      - DTLS_PSK_KEY=changeme-psk
+    volumes:
+      - ./brokers/mosquitto/certs:/mosquitto/certs:ro
+
+  actuator:
+    build:
+      context: ./services/actuator
+    depends_on:
+      - broker-mqtt
+    environment:
+      - SERVICE_NAME=actuator
+      - ACTUATOR_ID=act-001
+      - LINE_ID=line-01
+      - MQTT_HOST=broker-mqtt
+      - MQTT_PORT=8883
+      - MQTT_CERTS_DIR=/mosquitto/certs
+      - MQTT_TOPIC_STATE=factory/actuators/act-001/state
+      - COAPS_PORT=5684
+      - DTLS_PSK_IDENTITY=sensor-psk-id
+      - DTLS_PSK_KEY=changeme-psk
+    volumes:
+      - ./brokers/mosquitto/certs:/mosquitto/certs:ro
+
+  fog:
+    build:
+      context: ./services/fog
+    depends_on:
+      broker-mqtt:
+        condition: service_started
+      broker-amqp:
+        condition: service_healthy
+    environment:
+      - SERVICE_NAME=fog
+      - REGION_ID=region-01
+      - MQTT_HOST=broker-mqtt
+      - MQTT_PORT=8883
+      - MQTT_CERTS_DIR=/mosquitto/certs
+      - MQTT_SUB_TOPIC=factory/#
+      - AMQP_URL=amqp://admin:admin123@broker-amqp:5672/%2F
+      - AMQP_EXCHANGE=fog.events
+      - AMQP_ROUTING_KEY=region.events
+      - CLOUD_PUBLIC_KEY=Y4AI3uk/wCD1k0L7dXIFI36uhhXtSH8kq1lqMFbzKG8=
+    volumes:
+      - ./brokers/mosquitto/certs:/mosquitto/certs:ro
+
+  api-cloud:
+    build:
+      context: ./services/api-cloud
+    ports:
+      - "3000:3000"
+    depends_on:
+      broker-amqp:
+        condition: service_healthy
+    environment:
+      - SERVICE_NAME=api-cloud
+      - AMQP_URL=amqp://admin:admin123@broker-amqp:5672/%2F
+      - AMQP_EXCHANGE=fog.events
+      - AMQP_ROUTING_KEY=region.events
+      - AMQP_QUEUE=cloud.events.q
+      - CLOUD_PRIVATE_KEY=8+D0o7KR8noI0CCrFNGugO8Bz87cZaZDswzZt0bwL/Y=
+      - HTTP_PORT=3000
+      - API_USER=admin
+      - API_PASS=admin123
+      - JWT_SECRET=dev-jwt-secret-change-me
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"http=require('http');http.get('http://localhost:3000/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\" "]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: ./frontend/node-red
+    ports:
+      - "1880:1880"
+    depends_on:
+      api-cloud:
+        condition: service_healthy
+    environment:
+      - FLOWS=flows.json
+      - NODE_RED_ENABLE_SAFE_MODE=false
+    volumes:
+      - ./frontend/node-red:/data:rw
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"http=require('http');http.get('http://localhost:1880/red/',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))\" "]
+      interval: 10s
+      timeout: 5s
+      retries: 5

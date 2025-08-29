@@ -1,0 +1,32 @@
+{
+  "name": "api-cloud",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node dist/index.js",
+    "dev": "ts-node-dev src/index.ts",
+    "build": "tsc",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "amqplib": "^0.10.4",
+  "libsodium-wrappers-sumo": "^0.7.14",
+  "pino": "^9.2.0",
+  "express": "^4.19.2",
+  "cors": "^2.8.5",
+  "jsonwebtoken": "^9.0.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.4",
+    "ts-node-dev": "^2.0.0",
+    "@types/node": "^20.11.30",
+  "@types/amqplib": "^0.10.5",
+  "@types/express": "^4.17.21",
+  "@types/jsonwebtoken": "^9.0.6",
+  "@types/cors": "^2.8.17"
+  }
+}
